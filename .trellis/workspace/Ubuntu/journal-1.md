@@ -323,3 +323,45 @@ Explicit user release authorization completed. True two-parent merge pushed non-
 ### Next Steps
 
 - None - task complete
+
+
+## Session 10: Merge3546e9382 and deploy verified local rc51 image
+
+**Date**: 2026-11-18
+**Task**: Merge3546e9382 and deploy verified local rc51 image
+**Branch**: `main`
+
+### Summary
+
+Merged frozen upstream with both parents, verified real3DB and immutable HTTP/UI gates, backed up and deployed application only; no push.
+
+### Main Changes
+
+Completed authorized upstream merge and application-only deployment; no push authorized or performed.
+
+Release source:9040c03b20683c5ed85b2dcf5cecc37904e79a13. Exact parents:dec56dadb4bb14c703a975e1f74400c9f0dfa59d and3546e93827a3ea3e97e9f5c1a90a8567830edd78. Complete source selected through commit namespace, then second-parent metadata restored without changing its tree/author/committer/message. Reconciled only1 stale owned staged test entry; unrelated staging preserved. Accepted image sha256:18ff19fa2456fb4986e92fda8727e61bef85f918e76cf9dd5499b3e6f3720053, version v1.0.0-rc.51-local.20261118. All3000 committed source files/34,967,215 bytes/executable bits match source manifest; embedded UI separately bound by same4e62d8627a4b06ff9065d5e51c4beea6c610acd2f1d75dbdd9661ae2c466ace8 source/assets digest.
+
+Verification: root Go1.26.10 full suite7597 pass/75 environment skips; standalone GOWORK=off relaykit Go1.25.1 build+639 pass/zero skip; independent tokenkit build. Uncached real tag transaction matrix10 pass/zero skips:SQLite3.50.4,MySQL8.4.11,PostgreSQL16.13. Frontend493 final passing contracts,1500-file typecheck,27-file protected-header format and production build;48 existing lint warnings outside edited integration paths. Corrected obsolete test-only confirmed-save callback arity, no production repair. Seven locales7798 keys each,16 local values preserved each. Actual immutable-image HTTP64 checks cover native DeepSeek/raw/schema/stream/ledger/stored overrides plus GPT6.2 exact/snapshot rules and Gemini4 effort/verbatim parts/grounding offsets. Actual desktop/mobile candidate browser exercised zero-only removal confirmation, cancel, draft-only changes, hidden-category estimator, real409 save conflict/draft comparison retention, real200 save preserving cc*0 and p*1e-12. Production public sign-in browser verified without login/OAuth.
+
+Production: only new-api application recreated, healthy. Direct3001 and NGINX8999 status/home/sign-in/linked JS+CSS passed. Full environment/mounts/command/restart/network,105 options,all task/provider plugin rows/source,9 channel configurations,6 original dependency identities/start times/restart counts/config preserved. No new sensitive-option migration. Fresh validated PostgreSQL custom backup2318405268 bytes,0600,core table+data TOC andSHA checked; no whole-database restore. Backup/app-only rollback directory:.runtime/prod/deploy-backups/20261118T065749Z/. Exact old image de18fe889882 retained via rollback-20261118t065749z. Rollback deliberately writes no DB/options.
+
+Evidence:.runtime/integration/20261118-3546e9382-20261118T064649Z/verification-summary.json and private release deployment.json. Three unrelated protected task directories byte fingerprints unchanged. Owned DB/gateway/browser containers/volumes/networks/services/profile cleaned; original7 containers/7 volumes remain; final free49.83GiB,20GiB reserve maintained. Existing images/caches/backups retained. Archived only this task. GitNexus index remains416f7da after known bounded refresh timeouts; exact38-symbol impact and actual diff detection supplemented with source/full tests/realDB/image gates. Two HIGH impacts warned before merge. No paid upstream calls, production authentication, remote push or unrelated archive.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9040c03b20683c5ed85b2dcf5cecc37904e79a13` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

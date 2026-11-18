@@ -1,0 +1,43 @@
+{
+  "id": "merge-upstream-3546e9382-redeploy",
+  "name": "merge-upstream-3546e9382-redeploy",
+  "title": "Merge upstream 3546e9382 and deploy verified local image",
+  "description": "User authorizes upstream merge and application-only deployment; preserve local contracts/data, verify real databases and UI; no remote push authorized.",
+  "status": "completed",
+  "dev_type": "fullstack",
+  "scope": "upstream-merge-deploy",
+  "package": null,
+  "priority": "P2",
+  "creator": "Ubuntu",
+  "assignee": "Ubuntu",
+  "createdAt": "2026-11-18",
+  "completedAt": "2026-11-18",
+  "branch": "main",
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "9040c03b20683c5ed85b2dcf5cecc37904e79a13",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "VERSION",
+    "model/channel.go",
+    "relaykit/dto/openai_request.go",
+    "relaykit/relayconvert/internal/gemini_chat/grounding.go",
+    "web/src/features/pricing/lib/cache-pricing.ts",
+    "web/src/features/model-pricing/__tests__/editor-layout.test.tsx",
+    ".trellis/spec/backend/database-guidelines.md"
+  ],
+  "notes": "Merged frozen upstream with both parents; accepted exact source/image and deployed only app. Root7597 passes/75 skips, relaykit639, real3DB tag matrix10/no skips, frontend493, HTTP64, actual desktop/mobile and public production browser. All105 options, stored plugin rows/source,9 channel configurations and6 original dependencies preserved. No push, paid inference, production login or OAuth.",
+  "meta": {
+    "version": "v1.0.0-rc.51-local.20261118",
+    "image_id": "sha256:18ff19fa2456fb4986e92fda8727e61bef85f918e76cf9dd5499b3e6f3720053",
+    "upstream": "3546e93827a3ea3e97e9f5c1a90a8567830edd78",
+    "evidence_dir": ".runtime/integration/20261118-3546e9382-20261118T064649Z",
+    "backup_dir": ".runtime/prod/deploy-backups/20261118T065749Z",
+    "push_authorized": false,
+    "lint_existing_warnings": 48,
+    "gitnexus_indexed_base": "416f7da"
+  }
+}
