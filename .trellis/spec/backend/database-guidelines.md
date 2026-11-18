@@ -154,6 +154,40 @@ For new DB behavior, add tests that cover:
 - any DB-specific SQL branch;
 - transaction rollback behavior for quota/accounting changes.
 
+### Scenario: Atomic channel-tag ability rebuild
+
+#### 1. Scope / Trigger
+Batch tag changes that rebuild routing abilities in `BatchSetChannelTag`.
+
+#### 2. Signatures
+`BatchSetChannelTag(ids []int, tag *string) error`; `nil` clears the tag.
+
+#### 3. Contracts
+Update selected channel tags, read those channels, and call `UpdateAbilities(tx)`
+on the same transaction. The read must see the uncommitted tag. Preserve status,
+ability enabled state, priority, weight, model/group pairs and unselected channels.
+Publish the channel sync revision only after a successful commit.
+
+#### 4. Validation & Error Matrix
+Update/read/rebuild failure -> rollback; commit failure -> return the error, no
+sync notification. A global-DB read can observe stale tags or block behind the
+transaction's write lock and is forbidden here.
+
+#### 5. Good/Base/Bad Cases
+Good: set then clear selected enabled/disabled channels; all four model/group
+abilities match the channel tag. Base: unselected channels retain their old tag.
+Bad: rebuild from `GetChannelsByIds`, which reads the global `DB`.
+
+#### 6. Tests Required
+Run existing `TestBatchSetChannelTagDatabaseMatrix` on real SQLite/MySQL/PostgreSQL
+with disposable synthetic databases; retain exact engine versions and set/clear,
+enabled-state, priority/weight and unselected-channel assertions.
+
+#### 7. Wrong vs Correct
+Wrong: `channels, err := GetChannelsByIds(ids)` inside the transaction.
+Correct: `tx.Where("id in (?)", ids).Find(&channels)` followed by
+`channel.UpdateAbilities(tx)` before committing.
+
 ### Scenario: Audit ordering indexes and driver metadata
 
 #### 1. Scope / Trigger
