@@ -283,8 +283,15 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	info.FinalRequestRelayFormat = ""
 	info.RequestConversionChain = nil
 	info.InitRequestConversionChain()
-	// Per-attempt only. Do not clear StreamStatus, conversion diagnostics,
-	// LastError, or billing accumulators — those are request-scoped.
+	// A retry may use an adaptor without a scanner. Never apply an earlier
+	// empty stream's refund decision to its response. Keep request diagnostics.
+	if status := info.StreamStatus; status != nil {
+		status.mu.Lock()
+		status.noEvent = false
+		status.nonEventText = ""
+		status.noEventWritten = 0
+		status.mu.Unlock()
+	}
 	info.SendResponseCount = 0
 	info.ClaudeToChatStreamState = nil
 	info.ChatToGeminiStreamState = nil
@@ -337,7 +344,7 @@ func (info *RelayInfo) InitChannelMeta(c *gin.Context) {
 	if (channelType == constant.ChannelTypeAdvancedCustom || providerPlugin) &&
 		!channelMeta.ChannelSetting.PassThroughBodyEnabled &&
 		c.Request != nil && c.Request.URL != nil {
-		route, matched := channelMeta.ChannelOtherSettings.AdvancedCustom.MatchPathForModel(c.Request.URL.Path, info.OriginModelName)
+		route, matched := channelMeta.ChannelOtherSettings.AdvancedCustom.MatchPathForModel(common.NormalizeRelayPath(c.Request.URL.Path), info.OriginModelName)
 		if matched && route.PassThroughBodyEnabled {
 			channelMeta.ChannelSetting.PassThroughBodyEnabled = true
 		}
@@ -1020,6 +1027,10 @@ func (info *RelayInfo) ConvOptions() *convmeta.Options {
 		info.convOptions = options
 	}
 	return options
+}
+
+func (info *RelayInfo) IsFirstResponsePending() bool {
+	return info != nil && info.isFirstResponse
 }
 
 func (info *RelayInfo) SetFirstResponseTime() {

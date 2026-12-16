@@ -159,6 +159,16 @@ docker run --name new-api -d --restart always \
 
 ## 📚 Documentation
 
+| Emplacement | Responsabilité |
+| --- | --- |
+| `router/`, `middleware/`, `controller/` | Routes HTTP, contrôles d'accès et gestionnaires API |
+| `relay/` | Adaptateurs amont et routage des requêtes |
+| `service/`, `model/` | Logique métier et persistance |
+| [relaykit/](./relaykit/README.md) | Module Go autonome pour les DTO et conversions de protocoles |
+| [plugins/tasks/](./plugins/tasks/) | Extensions de tâches JavaScript ; contrat et limites de l'hôte dans [Task Plugin API v1](./pluginkit/v1.md) |
+| `web/` | Console web ; voir les [conventions frontend](./web/AGENTS.md) |
+| [electron/](./electron/README.md) | Application de bureau et packaging |
+
 <div align="center">
 
 ### 📖 [Documentation officielle](https://docs.newapi.pro/en/docs) | [![Demander à DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/QuantumNous/new-api)

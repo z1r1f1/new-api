@@ -117,7 +117,7 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 func formatUserLogs(logs []*Log, startIdx int) {
 	for i := range logs {
 		logs[i].ChannelName = ""
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
+		logs[i].formatForViewer(logOtherVisibilityUser)
 	}
 	assignDisplayLogIds(logs, startIdx)
 }
@@ -126,7 +126,7 @@ func formatUserLogs(logs []*Log, startIdx int) {
 // admin_info. Root callers must not pass their results through this formatter.
 func FormatAdminLogs(logs []*Log) {
 	for i := range logs {
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityAdmin)
+		logs[i].formatForViewer(logOtherVisibilityAdmin)
 	}
 }
 
@@ -134,8 +134,15 @@ func FormatAdminLogs(logs []*Log) {
 // without removing root-only diagnostics.
 func FormatRootLogs(logs []*Log) {
 	for i := range logs {
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityRoot)
+		logs[i].formatForViewer(logOtherVisibilityRoot)
 	}
+}
+
+func (log *Log) formatForViewer(visibility logOtherVisibility) {
+	if log.Type == LogTypeError || log.Type == LogTypeRefund {
+		log.Content = common.PublicErrorText(log.Content)
+	}
+	log.Other = common.PublicErrorFieldsJSON(formatLogOtherJSON(log.Other, visibility))
 }
 
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
@@ -693,7 +700,7 @@ func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log
 			}
 			log.ChannelName = name
 		}
-		log.Other = formatLogOtherJSON(log.Other, visibility)
+		log.formatForViewer(visibility)
 		return fn(log)
 	})
 }
@@ -710,7 +717,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 		count++
 		log.Id = count
 		log.ChannelName = ""
-		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+		log.formatForViewer(logOtherVisibilityUser)
 		return fn(log)
 	})
 }
@@ -733,7 +740,10 @@ func streamLogs(tx *gorm.DB, order string, fn func(*Log) error) error {
 			return err
 		}
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return reportDirectDatabaseError(tx, err)
+	}
+	return nil
 }
 
 type Stat struct {
@@ -744,39 +754,7 @@ type Stat struct {
 	CompletionTokens     int64   `json:"completion_tokens"`
 	AvgCacheHitRate      float64 `json:"avg_cache_hit_rate"`
 	AvgResponseTime      float64 `json:"avg_response_time"`
-	AvgFirstResponseTime float64 `json:"avg_first_response_time"`
-}
-
-func applyCommonLogStatFilters(tx *gorm.DB, logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, channelName string, group string, ip string, requestID string, includeTimeRange bool) (*gorm.DB, error) {
-	tx = applyLogContainsFilter(tx, "logs.username", username)
-	tx = applyLogContainsFilter(tx, "logs.token_name", tokenName)
-	if requestID != "" {
-		tx = tx.Where("logs.request_id = ?", requestID)
-	}
-	if includeTimeRange {
-		if startTimestamp != 0 {
-			tx = tx.Where("logs.created_at >= ?", startTimestamp)
-		}
-		if endTimestamp != 0 {
-			tx = tx.Where("logs.created_at <= ?", endTimestamp)
-		}
-	}
-	tx = applyLogContainsFilter(tx, "logs.model_name", modelName)
-	if channel != 0 {
-		tx = tx.Where("logs.channel_id = ?", channel)
-	}
-	tx, err := applyChannelNameLogFilter(tx, channelName)
-	if err != nil {
-		return tx, err
-	}
-	if group != "" {
-		tx = tx.Where("logs."+logGroupCol+" = ?", group)
-	}
-	tx = applyLogContainsFilter(tx, "logs.ip", ip)
-	if logType != LogTypeUnknown {
-		tx = tx.Where("logs.type = ?", logType)
-	}
-	return tx, nil
+	AvgFirstResponseTime float64 `json:"avg_frt"`
 }
 
 type logTokenStatRow struct {
@@ -855,14 +833,11 @@ type logTimingStatRow struct {
 }
 
 func commonLogRateWindow(startTimestamp int64, endTimestamp int64) (int64, int64, float64) {
-	if startTimestamp != 0 || endTimestamp != 0 {
+	if endTimestamp != 0 {
 		start := startTimestamp
 		end := endTimestamp
 		if start == 0 {
 			start = end
-		}
-		if end == 0 {
-			end = start
 		}
 		if end < start {
 			start, end = end, start
@@ -878,20 +853,40 @@ func commonLogRateWindow(startTimestamp int64, endTimestamp int64) (int64, int64
 	return end - 59, end, 1
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, channelName string, group string, ip string, requestID string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(logs.quota), 0) quota, COALESCE(sum(logs.prompt_tokens), 0) prompt_tokens, COALESCE(sum(logs.completion_tokens), 0) completion_tokens")
-	tx, err = applyCommonLogStatFilters(tx, logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID, true)
-	if err != nil {
-		return stat, err
-	}
+func SumUsedQuota(filter LogFilter) (Stat, error) {
+	return sumUsedQuota(LOG_DB, filter)
+}
 
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) request_count, COALESCE(sum(logs.prompt_tokens), 0) + COALESCE(sum(logs.completion_tokens), 0) token_count")
-	rpmTpmQuery, err = applyCommonLogStatFilters(rpmTpmQuery, logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID, false)
+func SumUserUsedQuota(userId int, filter LogFilter) (Stat, error) {
+	if userId <= 0 {
+		return Stat{}, common.NewMessage("Invalid user ID")
+	}
+	filter.Username = ""
+	return sumUsedQuota(LOG_DB.Where("logs.user_id = ?", userId), filter)
+}
+
+func sumUsedQuota(logs *gorm.DB, filter LogFilter) (stat Stat, err error) {
+	// Keep the console's substring searches, and honor explicit wildcard patterns.
+	if !strings.Contains(filter.Username, "%") {
+		logs = applyLogContainsFilter(logs, "logs.username", filter.Username)
+		filter.Username = ""
+	}
+	if !strings.Contains(filter.ModelName, "%") {
+		logs = applyLogContainsFilter(logs, "logs.model_name", filter.ModelName)
+		filter.ModelName = ""
+	}
+	logs = applyLogContainsFilter(logs, "logs.token_name", filter.TokenName)
+	filter.TokenName = ""
+	logs, err = filter.apply(logs.Model(&Log{}))
 	if err != nil {
 		return stat, err
 	}
-	rateStart, rateEnd, rateMinutes := commonLogRateWindow(startTimestamp, endTimestamp)
-	rpmTpmQuery = rpmTpmQuery.Where("logs.created_at >= ? AND logs.created_at <= ?", rateStart, rateEnd)
+	// Clone the scoped query for each aggregate, including batched timing and cache reads.
+	logs = logs.Session(&gorm.Session{})
+	tx := logs.Select("COALESCE(sum(logs.quota), 0) quota, COALESCE(sum(logs.prompt_tokens), 0) prompt_tokens, COALESCE(sum(logs.completion_tokens), 0) completion_tokens")
+	rateStart, rateEnd, rateMinutes := commonLogRateWindow(filter.StartTimestamp, filter.EndTimestamp)
+	rpmTpmQuery := logs.Select("count(*) request_count, COALESCE(sum(logs.prompt_tokens), 0) + COALESCE(sum(logs.completion_tokens), 0) token_count").
+		Where("logs.created_at >= ? AND logs.created_at <= ?", rateStart, rateEnd)
 
 	if err := tx.Scan(&stat).Error; err != nil {
 		common.SysError(common.LogText("failed to query log stat: %s", err.Error()))
@@ -905,11 +900,7 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	stat.Rpm = float64(rateStat.RequestCount) / rateMinutes
 	stat.Tpm = float64(rateStat.TokenCount) / rateMinutes
 
-	timingTx := LOG_DB.Model(&Log{}).Select("id, use_time, other")
-	timingTx, err = applyCommonLogStatFilters(timingTx, logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID, true)
-	if err != nil {
-		return stat, err
-	}
+	timingTx := logs.Select("id, use_time, other")
 	var totalUseTime, useTimeCount, totalFirstResponseTimeMs, firstResponseTimeCount float64
 	timingRows := make([]logTimingStatRow, 0, 1000)
 	if err := timingTx.FindInBatches(&timingRows, 1000, func(tx *gorm.DB, batch int) error {
@@ -942,11 +933,10 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		stat.AvgFirstResponseTime = totalFirstResponseTimeMs / firstResponseTimeCount / 1000
 	}
 
-	if logType == LogTypeUnknown || logType == LogTypeConsume {
-		cacheTx := LOG_DB.Model(&Log{}).Select("id, prompt_tokens, completion_tokens, other")
-		cacheTx, err = applyCommonLogStatFilters(cacheTx, LogTypeConsume, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID, true)
-		if err != nil {
-			return stat, err
+	if filter.Type == LogTypeUnknown || filter.Type == LogTypeConsume {
+		cacheTx := logs.Select("id, prompt_tokens, completion_tokens, other")
+		if filter.Type == LogTypeUnknown {
+			cacheTx = cacheTx.Where("logs.type = ?", LogTypeConsume)
 		}
 		var cacheReadTotal, cacheDenominatorTotal float64
 		rows := make([]logTokenStatRow, 0, 1000)

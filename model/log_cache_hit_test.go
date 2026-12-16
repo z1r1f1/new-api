@@ -97,7 +97,7 @@ func TestSumUsedQuotaCacheHitRateIncludesCacheMisses(t *testing.T) {
 		},
 	}).Error)
 
-	stat, err := SumUsedQuota(LogTypeConsume, 1000, 1001, "", "", "", 0, "", "", "", "")
+	stat, err := SumUsedQuota(LogFilter{Type: LogTypeConsume, StartTimestamp: 1000, EndTimestamp: 1001})
 	require.NoError(t, err)
 	require.InDelta(t, 40, stat.AvgCacheHitRate, 0.000001)
 }
@@ -134,7 +134,7 @@ func TestSumUsedQuotaRatesFollowSelectedTimeRange(t *testing.T) {
 		},
 	}).Error)
 
-	firstRange, err := SumUsedQuota(LogTypeConsume, 1000, 1120, "", "", "", 0, "", "", "", "")
+	firstRange, err := SumUsedQuota(LogFilter{Type: LogTypeConsume, StartTimestamp: 1000, EndTimestamp: 1120})
 	require.NoError(t, err)
 	if firstRange.Rpm != 1 {
 		t.Fatalf("firstRange.Rpm = %v, want 1", firstRange.Rpm)
@@ -143,7 +143,7 @@ func TestSumUsedQuotaRatesFollowSelectedTimeRange(t *testing.T) {
 		t.Fatalf("firstRange.Tpm = %v, want 90", firstRange.Tpm)
 	}
 
-	secondRange, err := SumUsedQuota(LogTypeConsume, 1180, 1180, "", "", "", 0, "", "", "", "")
+	secondRange, err := SumUsedQuota(LogFilter{Type: LogTypeConsume, StartTimestamp: 1180, EndTimestamp: 1180})
 	require.NoError(t, err)
 	if secondRange.Rpm != 1 {
 		t.Fatalf("secondRange.Rpm = %v, want 1", secondRange.Rpm)
@@ -152,7 +152,7 @@ func TestSumUsedQuotaRatesFollowSelectedTimeRange(t *testing.T) {
 		t.Fatalf("secondRange.Tpm = %v, want 600", secondRange.Tpm)
 	}
 
-	wideRange, err := SumUsedQuota(LogTypeConsume, 1000, 1240, "", "", "", 0, "", "", "", "")
+	wideRange, err := SumUsedQuota(LogFilter{Type: LogTypeConsume, StartTimestamp: 1000, EndTimestamp: 1240})
 	require.NoError(t, err)
 	require.InDelta(t, 0.75, wideRange.Rpm, 0.000001)
 	require.InDelta(t, 195, wideRange.Tpm, 0.000001)

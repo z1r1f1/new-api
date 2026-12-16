@@ -32,6 +32,19 @@ func hasDiagnosticCode(diagnostics []types.ConversionDiagnostic, code string) bo
 	return false
 }
 
+func TestChatCustomToolPreservesRawExtensionsInResponses(t *testing.T) {
+	const extension = `{"z":9007199254740993,"step":1.20e-7,"a":0,"enabled":false}`
+	const custom = `{"name":"run","extra":` + extension + `,"format":{"type":"grammar","grammar":{"syntax":"lark","definition":"start: /.+/","extra":` + extension + `}}}`
+	chat := &dto.GeneralOpenAIRequest{Tools: []dto.ToolCallRequest{{Type: dto.CustomType, Custom: []byte(custom)}}}
+	_, set, err := ExtractRequest(types.RelayFormatOpenAI, chat)
+	require.NoError(t, err)
+	target := &dto.OpenAIResponsesRequest{}
+	_, _, err = AttachRequest(types.RelayFormatOpenAIResponses, target, set, &convmeta.Options{})
+	require.NoError(t, err)
+	assert.Equal(t, custom, string(chat.Tools[0].Custom))
+	assert.Equal(t, `[{"name":"run","extra":`+extension+`,"format":{"syntax":"lark","definition":"start: /.+/","extra":`+extension+`,"type":"grammar"},"type":"custom"}]`, string(target.Tools))
+}
+
 func TestDefaultPolicyAllowsGeminiCodeExecutionToOpenAI(t *testing.T) {
 	t.Parallel()
 
@@ -278,4 +291,35 @@ func TestResponsesCustomToolNameConflictIsDropped(t *testing.T) {
 			require.Error(t, err)
 		})
 	}
+}
+
+func TestResponsesFunctionWithTopLevelOneOfIsFlattenedForClaude(t *testing.T) {
+	t.Parallel()
+
+	_, set, err := ExtractRequest(types.RelayFormatOpenAIResponses, codexResponsesToolsRequest(t, nil, map[string]any{
+		"type": "function",
+		"name": "automation_update",
+		"parameters": map[string]any{
+			"oneOf": []any{
+				map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "prompt": map[string]any{"type": "string"}}, "required": []any{"id", "prompt"}},
+				map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}, "paused": map[string]any{"type": "boolean"}}, "required": []any{"id", "paused"}},
+			},
+		},
+	}))
+	require.NoError(t, err)
+
+	out, diagnostics, err := AttachRequest(types.RelayFormatClaude, &dto.ClaudeRequest{Model: "claude-test"}, set, nil)
+	require.NoError(t, err)
+	functions, _ := attachedFunctions(t, out)
+	require.Len(t, functions, 3)
+	assert.Equal(t, map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"id":     map[string]any{"type": "string"},
+			"prompt": map[string]any{"type": "string"},
+			"paused": map[string]any{"type": "boolean"},
+		},
+		"required": []any{"id"},
+	}, functions[2]["input_schema"])
+	assert.True(t, hasDiagnosticCode(diagnostics, "claude_top_level_schema_union_flattened"))
 }

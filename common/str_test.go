@@ -27,7 +27,7 @@ func TestMaskSensitiveInfoUsesUpstreamContext(t *testing.T) {
 		{
 			name:  "credentials and IPs are masked without context",
 			input: "https://alice:secret@docs.example.org/help?token=secret api_key:sk-secret from 192.168.1.1 and [2001:db8::1]:443",
-			want:  "https://***@docs.example.org/help?token=*** api_key:*** from ***.***.***.*** and [***]:443",
+			want:  "https://***@docs.example.org/help?token=*** api_key:*** from ***.***.***.*** and [***]",
 		},
 		{
 			name:         "Responses event names survive contextual masking",

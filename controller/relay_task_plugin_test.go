@@ -674,6 +674,29 @@ func TestRespondTaskSubmissionErrorWithoutCause(t *testing.T) {
 	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "local_rejection", Source: "system"}, decideTaskRetry(c, &dto.TaskError{StatusCode: http.StatusForbidden, LocalError: true, Message: "billing"}, 2), "local errors stop once the status rules do not force a retry")
 }
 
+func TestStreamedSubmissionRecordsOnlyCoveredSubscriptionUsage(t *testing.T) {
+	var events []string
+	db := setupTaskSubmissionDatabase(t, true, &events)
+	previous := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previous })
+	billing := &taskSubmissionTestBilling{events: &events, reserveErr: errors.New("plan exhausted")}
+	info := taskSubmissionRelayInfo(billing)
+	info.BillingSource, info.SubscriptionId, info.SubscriptionPreConsumed = service.BillingSourceSubscription, 1, 50
+	billing.onSettle = func() { info.SubscriptionPostDelta = 20 }
+	c := taskSubmissionTestContext()
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, _ *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		c.String(http.StatusOK, "accepted")
+		return &relay.TaskSubmitResult{Platform: "plugin", Quota: 100}, nil
+	})
+	require.Nil(t, taskErr)
+	var persisted model.Task
+	require.NoError(t, db.First(&persisted, outcome.Task.ID).Error)
+	assert.Equal(t, 100, persisted.Quota)
+	assert.Equal(t, int64(30), persisted.PrivateData.SubscriptionUncovered)
+	assert.Zero(t, billing.refunds)
+}
+
 func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	events := []string{}
 	setupTaskSubmissionDatabase(t, true, &events)

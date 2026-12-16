@@ -193,10 +193,7 @@ func GetLogByKey(c *gin.Context) {
 	}
 	logs, err := model.GetLogByTokenId(tokenId)
 	if err != nil {
-		c.JSON(200, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
+		common.ApiError(c, err)
 		return
 	}
 	c.JSON(200, gin.H{
@@ -207,85 +204,28 @@ func GetLogByKey(c *gin.Context) {
 }
 
 func GetLogsStat(c *gin.Context) {
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	tokenName := c.Query("token_name")
-	username := c.Query("username")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel_id"))
-	if channel == 0 {
-		channel, _ = strconv.Atoi(c.Query("channel"))
-	}
-	channelName := c.Query("channel_name")
-	group := c.Query("group")
-	ip := c.Query("ip")
-	requestID := c.Query("request_id")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID)
+	stat, err := model.SumUsedQuota(logFilterFromQuery(c, true))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, "")
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"quota":              stat.Quota,
-			"rpm":                stat.Rpm,
-			"tpm":                stat.Tpm,
-			"prompt_tokens":      stat.PromptTokens,
-			"completion_tokens":  stat.CompletionTokens,
-			"avg_cache_hit_rate": stat.AvgCacheHitRate,
-			"avg_response_time":  stat.AvgResponseTime,
-			"avg_frt":            stat.AvgFirstResponseTime,
-		},
-	})
-	return
+	common.ApiSuccess(c, stat)
 }
 
 func GetLogsSelfStat(c *gin.Context) {
-	username := c.GetString("username")
-	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	filter := logFilterFromQuery(c, false)
 	if c.GetInt("role") < common.RoleAdminUser {
-		var err error
-		if startTimestamp, err = limitLogTimeRange(startTimestamp, endTimestamp); err != nil {
+		start, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
+		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
+		filter.StartTimestamp = start
 	}
-	tokenName := c.Query("token_name")
-	modelName := c.Query("model_name")
-	channel, _ := strconv.Atoi(c.Query("channel_id"))
-	if channel == 0 {
-		channel, _ = strconv.Atoi(c.Query("channel"))
-	}
-	channelName := c.Query("channel_name")
-	group := c.Query("group")
-	ip := c.Query("ip")
-	requestID := c.Query("request_id")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, channelName, group, ip, requestID)
+	stat, err := model.SumUserUsedQuota(c.GetInt("id"), filter)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	//tokenNum := model.SumUsedToken(logType, startTimestamp, endTimestamp, modelName, username, tokenName)
-	c.JSON(200, gin.H{
-		"success": true,
-		"message": "",
-		"data": gin.H{
-			"quota":              quotaNum.Quota,
-			"rpm":                quotaNum.Rpm,
-			"tpm":                quotaNum.Tpm,
-			"prompt_tokens":      quotaNum.PromptTokens,
-			"completion_tokens":  quotaNum.CompletionTokens,
-			"avg_cache_hit_rate": quotaNum.AvgCacheHitRate,
-			"avg_response_time":  quotaNum.AvgResponseTime,
-			"avg_frt":            quotaNum.AvgFirstResponseTime,
-			//"token": tokenNum,
-		},
-	})
-	return
+	common.ApiSuccess(c, stat)
 }

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -1540,18 +1541,118 @@ func PostConsumeUserSubscriptionDelta(userSubscriptionId int, delta int64) error
 	})
 }
 
-// postConsumeUserSubscriptionDeltaTx applies a validated non-zero delta in the caller's transaction.
+// Reservations stay strict. Final settlement may exhaust the plan, but the
+// amount not covered by it must never be credited back during a later refund.
 func postConsumeUserSubscriptionDeltaTx(tx *gorm.DB, userSubscriptionId int, delta int64) error {
+	_, err := adjustSubscriptionUsageTx(tx, userSubscriptionId, delta, false)
+	return err
+}
+
+func adjustSubscriptionUsageTx(tx *gorm.DB, id int, delta int64, settle bool) (int64, error) {
 	var sub UserSubscription
-	if err := lockForUpdate(tx).
-		Where("id = ?", userSubscriptionId).
-		First(&sub).Error; err != nil {
+	if err := lockForUpdate(tx).Where("id = ?", id).First(&sub).Error; err != nil {
+		return 0, err
+	}
+	if delta > 0 {
+		limit := int64(math.MaxInt64)
+		if sub.AmountTotal > 0 {
+			limit = sub.AmountTotal
+		}
+		remaining := max(limit-max(sub.AmountUsed, 0), 0)
+		if delta > remaining && !settle {
+			return 0, fmt.Errorf("subscription used exceeds total, used=%d delta=%d total=%d", sub.AmountUsed, delta, limit)
+		}
+		delta = min(delta, remaining)
+	}
+	used := max(sub.AmountUsed+delta, 0)
+	applied := used - sub.AmountUsed
+	if applied == 0 {
+		return 0, nil
+	}
+	sub.AmountUsed = used
+	return applied, tx.Save(&sub).Error
+}
+
+// SettleUserSubscriptionDelta returns only the amount actually applied to the plan.
+func SettleUserSubscriptionDelta(userSubscriptionId int, delta int64) (applied int64, err error) {
+	if userSubscriptionId <= 0 {
+		return 0, errors.New("invalid userSubscriptionId")
+	}
+	if delta == 0 {
+		return 0, nil
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		var updateErr error
+		applied, updateErr = adjustSubscriptionUsageTx(tx, userSubscriptionId, delta, true)
+		return updateErr
+	})
+	if err != nil {
+		return 0, err
+	}
+	if delta > 0 && applied < delta {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", userSubscriptionId, delta-applied))
+	}
+	return applied, nil
+}
+
+// RecordSubscriptionPayment updates the provisional funding marker after a
+// streamed submit settled above its reservation. Preserve concurrent poll data.
+func (t *Task) RecordSubscriptionPayment(applied int64) error {
+	uncovered := t.PrivateData.SubscriptionUncovered - applied
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var row Task
+		if err := lockForUpdate(tx).Select("id", "private_data").Where("id = ? AND quota = ?", t.ID, t.Quota).First(&row).Error; err != nil {
+			return err
+		}
+		row.PrivateData.SubscriptionUncovered = uncovered
+		return tx.Model(&row).Update("private_data", row.PrivateData).Error
+	})
+	if err == nil {
+		t.PrivateData.SubscriptionUncovered = uncovered
+	}
+	return err
+}
+
+// SettleSubscriptionQuota atomically records the full task cost and the part
+// actually funded by this subscription. A downward correction removes unpaid
+// usage first. The prior quota guards against a stale second settlement.
+func (t *Task) SettleSubscriptionQuota(actual int) error {
+	var uncovered int64
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var row Task
+		if err := lockForUpdate(tx).Select("id", "quota", "private_data").Where("id = ?", t.ID).First(&row).Error; err != nil {
+			return err
+		}
+		if row.Quota != t.Quota || row.PrivateData.SubscriptionId != t.PrivateData.SubscriptionId {
+			return errors.New("task funding changed before settlement")
+		}
+		delta := int64(actual) - int64(row.Quota)
+		uncovered = row.PrivateData.SubscriptionUncovered
+		if delta < 0 {
+			reduction := min(uncovered, -delta)
+			uncovered -= reduction
+			delta += reduction
+		}
+		if delta != 0 {
+			applied, err := adjustSubscriptionUsageTx(tx, row.PrivateData.SubscriptionId, delta, true)
+			if err != nil {
+				return err
+			}
+			if delta > 0 {
+				uncovered += delta - applied
+			}
+		}
+		row.PrivateData.SubscriptionUncovered = uncovered
+		row.Quota = actual
+		return tx.Model(&row).Select("quota", "private_data").Updates(&row).Error
+	})
+	if err != nil {
 		return err
 	}
-	newUsed := max(sub.AmountUsed+delta, 0)
-	if sub.AmountTotal > 0 && newUsed > sub.AmountTotal {
-		return fmt.Errorf("subscription used exceeds total, used=%d total=%d", newUsed, sub.AmountTotal)
+	if uncovered > t.PrivateData.SubscriptionUncovered {
+		common.SysLog(common.LogText("subscription %d exhausted at settlement, %d quota of the final delta uncovered", t.PrivateData.SubscriptionId, uncovered-t.PrivateData.SubscriptionUncovered))
 	}
-	sub.AmountUsed = newUsed
-	return tx.Save(&sub).Error
+	t.PrivateData.SubscriptionUncovered = uncovered
+	t.Quota = actual
+	return nil
 }

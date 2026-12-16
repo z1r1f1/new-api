@@ -158,6 +158,16 @@ docker run --name new-api -d --restart always \
 
 ## 📚 文件
 
+| 目錄 | 職責 |
+| --- | --- |
+| `router/`、`middleware/`、`controller/` | HTTP 路由、存取驗證與 API 處理 |
+| `relay/` | 上游介接與請求調度 |
+| `service/`、`model/` | 業務邏輯與持久化 |
+| [relaykit/](./relaykit/README.md) | 可獨立建置的協定 DTO 與轉換 Go 模組 |
+| [plugins/tasks/](./plugins/tasks/) | JavaScript 任務外掛；編寫方式與宿主邊界見 [Task Plugin API v1](./pluginkit/v1.md) |
+| `web/` | Web 控制台，參閱[前端開發約定](./web/AGENTS.md) |
+| [electron/](./electron/README.md) | 桌面封裝與打包 |
+
 <div align="center">
 
 ### 📖 [官方文件](https://docs.newapi.pro/zh/docs) | [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/QuantumNous/new-api)

@@ -349,6 +349,7 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 	info.LastError = types.NewError(assert.AnError, types.ErrorCodeBadResponseBody)
 	info.StreamStatus = NewStreamStatus()
 	info.StreamStatus.RecordError("attempt 1 soft error")
+	info.StreamStatus.MarkNoEvent("empty first attempt", 0)
 	info.RecordConversionDiagnostics(context.Background(), []types.ConversionDiagnostic{{
 		Code:     "test.loss",
 		Message:  "attempt 1 conversion loss",
@@ -366,6 +367,8 @@ func TestInitChannelMetaResetsPerAttemptStreamStateAndPreservesRequestState(t *t
 	require.NotNil(t, info.StreamStatus)
 	assert.True(t, info.StreamStatus.HasErrors())
 	assert.Equal(t, 1, info.StreamStatus.TotalErrorCount())
+	assert.False(t, info.StreamStatus.EndedWithoutEvent())
+	assert.Empty(t, info.StreamStatus.NonEventText())
 	diagnostics := info.ConversionDiagnostics()
 	require.Len(t, diagnostics, 1)
 	assert.Equal(t, "test.loss", diagnostics[0].Code)
