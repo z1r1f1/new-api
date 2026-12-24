@@ -504,6 +504,8 @@ return message
   `(*codex.Adaptor).ConvertOpenAIResponsesRequest(c, info, request)`.
 - Input normalizer:
   `normalizeCodexResponsesInputList(input json.RawMessage)`.
+- Foreign/synthetic item ID sanitizer:
+  `sanitizeCodexResponsesInputItemIDs(input json.RawMessage)`.
 - Upstream URL:
   `{ChannelBaseUrl}/backend-api/codex/responses` for normal responses and
   `{ChannelBaseUrl}/backend-api/codex/responses/compact` for compact responses.
@@ -518,6 +520,19 @@ return message
   `{"type":"input_text","text":"..."}` is wrapped as one user message with a
   content-part list.
 - `instructions` must still default to an empty string for Codex requests.
+- `input[]` item IDs must match the Codex backend's issued format
+  (`^[a-z]{2,5}_[0-9a-fA-F]+(?:[_-][0-9a-fA-F]+)*$`) and the known prefix
+  for their item type (`rs_` reasoning, `msg_` message, `fc_`/`fco_`
+  function call/output, `ctc_`/`ctco_` custom tool call/output, `ws_`/`fs_`/
+  `tsc_`/`tso_`/`ig_`/`cmp_`). Foreign synthetic IDs such as
+  `rs_cpa_chat_<hash>` (CLIProxyAPI opencode-go) or `<response>_reasoning_N`
+  / `_msg_N` / `_call_N` (chat-to-responses bridges) must be removed before
+  forwarding because Codex runs with `store=false` and returns
+  `404 Item with id ... not found`.
+- Reasoning and `item_reference` items with a foreign ID are dropped; other
+  item types only lose their `id` member so content and `call_id` pairing stay
+  intact. Untouched items keep raw bytes, key order, numbers and explicit
+  zeros; unchanged input returns the original bytes without copying.
 - Existing Codex restrictions remain: normal responses force
   `stream=true`, `store=false`, and remove unsupported `stream_options`,
   `top_p`, `max_output_tokens`, and `temperature` as appropriate.
@@ -530,6 +545,11 @@ return message
   unchanged.
 - `input: {"type":"input_text","text":"hello"}` -> upstream receives a list
   containing a user message with that content part.
+- `input` contains `{"type":"reasoning","id":"rs_cpa_chat_<hash>",...}` ->
+  that item is dropped; valid Codex reasoning items (`rs_<hex>`,
+  `rs_<hex>_<hex>`) stay byte-for-byte.
+- Foreign `id` on a message/function_call/tool output -> only `id` is removed;
+  `call_id`, payload and item order are preserved.
 - Invalid JSON should still fail during request parsing before adapter
   conversion.
 
@@ -539,6 +559,9 @@ return message
   Codex channel.
 - Base: chat-completions compatibility that already constructs Responses list
   input remains unchanged.
+- Good: a conversation history previously served through CLIProxyAPI's
+  opencode-go bridge still continues on a Codex channel because its
+  `rs_cpa_chat_*` reasoning item is dropped and foreign item IDs are stripped.
 - Bad: forwarding `input` as a bare JSON string to
   `/backend-api/codex/responses`; upstream returns HTTP `400` with
   `Input must be a list`.
@@ -550,6 +573,10 @@ return message
 - `relay/channel/codex`: regression test proving list input is preserved.
 - `relay/channel/codex`: regression test proving a single content-part object
   is wrapped as a user-message list with content parts.
+- `relay/channel/codex`: regression test proving `rs_cpa_chat_*` reasoning and
+  foreign `item_reference` items are dropped, foreign IDs on messages/tool
+  items are stripped while `call_id`/payload stay, and valid Codex IDs plus
+  raw key order/precision are preserved byte-for-byte.
 - Run `go test ./relay/channel/codex ./relay/channel/openai ./relay/helper ./service ./controller`
   after changing Codex Responses request compatibility.
 
@@ -566,6 +593,23 @@ Correct:
 
 ```go
 input, err := normalizeCodexResponsesInputList(request.Input)
+if err != nil {
+    return nil, err
+}
+request.Input = input
+```
+
+Wrong:
+
+```go
+// Foreign item IDs reach the store=false Codex backend.
+return request, nil
+```
+
+Correct:
+
+```go
+input, err := sanitizeCodexResponsesInputItemIDs(request.Input)
 if err != nil {
     return nil, err
 }

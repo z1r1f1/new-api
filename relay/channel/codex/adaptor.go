@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/openai"
@@ -95,6 +97,11 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	if len(request.Instructions) == 0 {
 		request.Instructions = json.RawMessage(`""`)
 	}
+	input, err := sanitizeCodexResponsesInputItemIDs(request.Input)
+	if err != nil {
+		return nil, err
+	}
+	request.Input = input
 
 	if isCompact {
 		return request, nil
@@ -107,6 +114,125 @@ func (a *Adaptor) ConvertOpenAIResponsesRequest(c *gin.Context, info *relaycommo
 	request.FrequencyPenalty = nil
 	request.PresencePenalty = nil
 	return request, nil
+}
+
+// Codex item IDs are issued by the ChatGPT backend as a short lowercase type
+// prefix followed by hex segments (a UUID for message/output items, hex for
+// reasoning/tool-call items). Foreign providers and chat-to-responses
+// bridges mint other shapes such as rs_cpa_chat_<hash>; forwarding those to
+// Codex with store=false triggers HTTP 404 "Items are not persisted".
+var codexItemIDPattern = regexp.MustCompile(`^[a-z]{2,5}_[0-9a-fA-F]+(?:[_-][0-9a-fA-F]+)*$`)
+
+var codexItemIDPrefixes = map[string]string{
+	"reasoning":               "rs_",
+	"message":                 "msg_",
+	"function_call":           "fc_",
+	"function_call_output":    "fco_",
+	"custom_tool_call":        "ctc_",
+	"custom_tool_call_output": "ctco_",
+	"web_search_call":         "ws_",
+	"file_search_call":        "fs_",
+	"tool_search_call":        "tsc_",
+	"tool_search_output":      "tso_",
+	"image_generation_call":   "ig_",
+	"compaction":              "cmp_",
+}
+
+// sanitizeCodexResponsesInputItemIDs removes input item IDs that the Codex
+// backend cannot resolve while preserving raw bytes, key order and numbers of
+// every untouched item. Reasoning and item_reference items lose their entire
+// state when their ID is foreign, so they are dropped; other item types only
+// lose the id member because their content and call_id remain valid.
+func sanitizeCodexResponsesInputItemIDs(input json.RawMessage) (json.RawMessage, error) {
+	if len(input) == 0 {
+		return input, nil
+	}
+	root := ojson.GetBytesNoCopy(input, "@this")
+	if !root.IsArray() {
+		return input, nil
+	}
+	elements := root.Array()
+	items := make([]string, 0, len(elements))
+	changed := false
+	for _, item := range elements {
+		raw, dropped, updated, err := sanitizeCodexResponsesInputItem(item)
+		if err != nil {
+			return nil, err
+		}
+		if dropped {
+			changed = true
+			continue
+		}
+		if updated {
+			changed = true
+			items = append(items, raw)
+			continue
+		}
+		items = append(items, item.Raw)
+	}
+	if !changed {
+		return input, nil
+	}
+	size := 2 + len(items)
+	if len(items) > 0 {
+		size += len(items) - 1
+	}
+	for _, item := range items {
+		size += len(item)
+	}
+	result := make([]byte, 0, size)
+	result = append(result, '[')
+	for i, item := range items {
+		if i > 0 {
+			result = append(result, ',')
+		}
+		result = append(result, item...)
+	}
+	result = append(result, ']')
+	return result, nil
+}
+
+func sanitizeCodexResponsesInputItem(item ojson.Result) (raw string, dropped bool, updated bool, err error) {
+	if !item.IsObject() {
+		return item.Raw, false, false, nil
+	}
+	itemType := item.Get("type").Str
+	idCount := 0
+	idInvalid := false
+	item.ForEach(func(member, value ojson.Result) bool {
+		if member.Str != "id" {
+			return true
+		}
+		idCount++
+		if value.Type == ojson.Null {
+			return true
+		}
+		if value.Type != ojson.String || !isCodexItemID(itemType, value.Str) {
+			idInvalid = true
+		}
+		return true
+	})
+	if idCount == 0 || (idCount == 1 && !idInvalid) {
+		return item.Raw, false, false, nil
+	}
+	if itemType == "reasoning" || itemType == "item_reference" {
+		return "", true, true, nil
+	}
+	doc := ojson.NewDoc([]byte(item.Raw))
+	if err := relaycommon.DeleteJSONMember(doc, "id"); err != nil {
+		return "", false, false, err
+	}
+	return string(doc.Bytes()), false, true, nil
+}
+
+func isCodexItemID(itemType, id string) bool {
+	if !codexItemIDPattern.MatchString(id) {
+		return false
+	}
+	if prefix, ok := codexItemIDPrefixes[itemType]; ok {
+		return strings.HasPrefix(id, prefix)
+	}
+	return true
 }
 
 func (a *Adaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (any, error) {
